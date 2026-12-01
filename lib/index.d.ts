@@ -1,12 +1,12 @@
 /**
- * dsh-context v0.84.1
+ * dsh-context v0.90.0
  * A DeepSeek Harness plugin for context insight and management, with context dashboard and context command, for understanding how the context is made of, and how it evolves.
  * @author bowenliang123
  * @license Apache-2.0
  * @homepage https://github.com/bowenliang123/dsh-context
- * @built 2026-11-13T03:19:58+00:00
- * @commit d81325ec6bab
- * @commit-date 2026-11-13T11:17:22+08:00
+ * @built 2026-12-01T01:07:27+00:00
+ * @commit 23b055338276
+ * @commit-date 2026-12-01T09:04:12+08:00
  */
 
 import "zod";
@@ -54,6 +54,8 @@ interface AgentAlias {
   memberName?: string;
   catalogLabel?: string;
 }
+type WorkflowTodoStatus = 'pending' | 'in_progress' | 'completed';
+type WorkflowTeamTaskStatus = WorkflowTodoStatus | 'deleted';
 interface TimelineState {
   surface: SurfaceNode[];
   sums: Record<Category, number>;
@@ -116,6 +118,8 @@ interface TimelineState {
   commandCalls?: string[];
   commandCallsOverflow?: boolean;
   agents?: Record<string, AgentAlias>;
+  todoItems?: Record<string, WorkflowTodoStatus>;
+  teamTasks?: Record<string, WorkflowTeamTaskStatus>;
   pendingCodeCmds?: Record<string, CommandStateRecord[]>;
   pendingCodeOps?: Record<string, FileOpRecord[]>;
   pendingCodeStarts?: Record<string, number>;
@@ -123,9 +127,11 @@ interface TimelineState {
 interface CumulativeTotals {
   turns: number;
   steps: number;
+  events: number;
   injects: number;
   compactions: number;
   prunes: number;
+  modelSwitches: number;
   skills: Record<string, true>;
   lastTurn?: number;
 }
@@ -154,6 +160,8 @@ interface TimelineCounts {
   compactions: number;
   prunes: number;
   skills?: number;
+  events?: number;
+  modelSwitches?: number;
 }
 interface TimelineLast {
   seq: number;
@@ -186,28 +194,27 @@ interface SkillInfo {
   source?: string;
 }
 type DefaultGranularity = 'step' | 'turn';
-type DefaultTrendMode = 'total' | 'delta';
+type DefaultTimelineMode = 'total' | 'delta';
 type DefaultDeltaBase = 'step' | 'turn';
 type DefaultFileSort = 'count' | 'lines' | 'latest' | 'path' | 'name';
 type DefaultToolSort = 'size' | 'count' | 'name';
 type DefaultPlacement = 'all' | 'tab' | 'sidebar' | 'hide';
 type InsightsEntry = 'show' | 'hide';
-type DefaultDurationCurve = 'show' | 'hide';
 type OverviewAutoSteps = 'off' | '100' | '200' | '300';
 type DefaultOverviewRange = 'today' | '7d' | '30d';
 type FleetTab = 'show' | 'hide';
 interface PluginSettings {
   defaultPlacement: DefaultPlacement;
   defaultGranularity: DefaultGranularity;
-  defaultTrendMode: DefaultTrendMode;
+  defaultTimelineMode: DefaultTimelineMode;
   defaultDeltaBase: DefaultDeltaBase;
   defaultToolSort: DefaultToolSort;
   defaultFileSort: DefaultFileSort;
   insightsEntry: InsightsEntry;
-  defaultDurationCurve: DefaultDurationCurve;
   overviewAutoSteps: OverviewAutoSteps;
   defaultOverviewRange: DefaultOverviewRange;
   fleetTab: FleetTab;
+  balanceSource: BalanceSource;
   promptPrefix: string;
   promptSuffix: string;
 }
@@ -451,13 +458,15 @@ interface RequestRecord extends SlimRequestRecord {
   skill?: number;
   cacheRead?: number;
   output?: number;
+  tps?: number;
   stepCount?: number;
   net?: number;
 }
 interface ContextEventRecord {
   seq: number;
+  ord?: number;
   time: number;
-  kind: 'compaction' | 'prune' | 'inject' | 'model' | 'mode';
+  kind: 'compaction' | 'prune' | 'inject' | 'model' | 'mode' | 'agent' | 'goal-create' | 'goal-complete' | 'todo-add' | 'todo-done' | 'ask' | 'team-task-create' | 'team-task-complete';
   form?: string;
   tokens?: number;
   grossTokens?: number;
@@ -466,6 +475,7 @@ interface ContextEventRecord {
   name?: string;
   agent?: string;
   detail?: string;
+  items?: string[];
   from?: string;
   to?: string;
   fromTurn?: number;
@@ -497,6 +507,7 @@ interface PlatformBalance {
   isAvailable: boolean;
   balances: PlatformBalanceEntry[];
 }
+type BalanceSource = 'account' | 'api';
 declare const DEFAULT_BOUNDS: {
   maxRequestSteps: number;
   maxKeptTurns: number;
@@ -505,6 +516,7 @@ declare const DEFAULT_BOUNDS: {
   maxArchiveNodes: number;
   maxFileOps: number;
   maxCommands: number;
+  maxSpans: number;
   maxCommandChars: number;
 };
 type FoldBounds = typeof DEFAULT_BOUNDS & {
@@ -519,18 +531,19 @@ export declare const Config: z$1<Schemastery.ObjectS<NoInfer<{
   maxArchiveNodes: z$1<number, number, "defined">;
   maxFileOps: z$1<number, number, "defined">;
   maxCommands: z$1<number, number, "defined">;
+  maxSpans: z$1<number, number, "defined">;
   maxCommandChars: z$1<number, number, "defined">;
   defaultPlacement: z$1<"all" | "hide" | "sidebar" | "tab", "all" | "hide" | "sidebar" | "tab", "defined">;
   defaultGranularity: z$1<"step" | "turn", "step" | "turn", "defined">;
-  defaultTrendMode: z$1<"delta" | "total", "delta" | "total", "defined">;
+  defaultTimelineMode: z$1<"delta" | "total", "delta" | "total", "defined">;
   defaultDeltaBase: z$1<"step" | "turn", "step" | "turn", "defined">;
   defaultToolSort: z$1<"count" | "name" | "size", "count" | "name" | "size", "defined">;
   defaultFileSort: z$1<"count" | "latest" | "lines" | "name" | "path", "count" | "latest" | "lines" | "name" | "path", "defined">;
   insightsEntry: z$1<"hide" | "show", "hide" | "show", "defined">;
-  defaultDurationCurve: z$1<"hide" | "show", "hide" | "show", "defined">;
   overviewAutoSteps: z$1<"100" | "200" | "300" | "off", "100" | "200" | "300" | "off", "defined">;
   defaultOverviewRange: z$1<"30d" | "7d" | "today", "30d" | "7d" | "today", "defined">;
   fleetTab: z$1<"hide" | "show", "hide" | "show", "defined">;
+  balanceSource: z$1<"account" | "api", "account" | "api", "defined">;
   promptPrefix: z$1<string, string, "defined">;
   promptSuffix: z$1<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
@@ -541,18 +554,19 @@ export declare const Config: z$1<Schemastery.ObjectS<NoInfer<{
   maxArchiveNodes: z$1<number, number, "defined">;
   maxFileOps: z$1<number, number, "defined">;
   maxCommands: z$1<number, number, "defined">;
+  maxSpans: z$1<number, number, "defined">;
   maxCommandChars: z$1<number, number, "defined">;
   defaultPlacement: z$1<"all" | "hide" | "sidebar" | "tab", "all" | "hide" | "sidebar" | "tab", "defined">;
   defaultGranularity: z$1<"step" | "turn", "step" | "turn", "defined">;
-  defaultTrendMode: z$1<"delta" | "total", "delta" | "total", "defined">;
+  defaultTimelineMode: z$1<"delta" | "total", "delta" | "total", "defined">;
   defaultDeltaBase: z$1<"step" | "turn", "step" | "turn", "defined">;
   defaultToolSort: z$1<"count" | "name" | "size", "count" | "name" | "size", "defined">;
   defaultFileSort: z$1<"count" | "latest" | "lines" | "name" | "path", "count" | "latest" | "lines" | "name" | "path", "defined">;
   insightsEntry: z$1<"hide" | "show", "hide" | "show", "defined">;
-  defaultDurationCurve: z$1<"hide" | "show", "hide" | "show", "defined">;
   overviewAutoSteps: z$1<"100" | "200" | "300" | "off", "100" | "200" | "300" | "off", "defined">;
   defaultOverviewRange: z$1<"30d" | "7d" | "today", "30d" | "7d" | "today", "defined">;
   fleetTab: z$1<"hide" | "show", "hide" | "show", "defined">;
+  balanceSource: z$1<"account" | "api", "account" | "api", "defined">;
   promptPrefix: z$1<string, string, "defined">;
   promptSuffix: z$1<string, string, "defined">;
 }>>, "plain">;
